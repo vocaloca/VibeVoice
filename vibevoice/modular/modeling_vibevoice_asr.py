@@ -332,7 +332,13 @@ class VibeVoiceASRForConditionalGeneration(VibeVoiceASRPreTrainedModel, Generati
             
             # Combine acoustic and semantic features
             if speech_masks is not None:
-                combined_features = acoustic_features[speech_masks] + semantic_features[speech_masks]
+                # Under a sharded device_map the acoustic/semantic modules may live on a
+                # different GPU than the input-derived speech_masks; align the index tensor
+                # to each feature's device before indexing.
+                combined_features = (
+                    acoustic_features[speech_masks.to(acoustic_features.device)]
+                    + semantic_features[speech_masks.to(semantic_features.device)]
+                )
             else:
                 combined_features = acoustic_features + semantic_features
                 
@@ -379,7 +385,10 @@ class VibeVoiceASRForConditionalGeneration(VibeVoiceASRPreTrainedModel, Generati
             )
             # Clone to avoid in-place operation on leaf variable during training
             inputs_embeds = inputs_embeds.clone()
-            inputs_embeds[acoustic_input_mask] = speech_features
+            # encode_speech runs on the speech modules' shard, so speech_features (and the
+            # input-derived mask) may be on a different device than inputs_embeds under a
+            # sharded device_map; align both to inputs_embeds' device before the scatter.
+            inputs_embeds[acoustic_input_mask.to(inputs_embeds.device)] = speech_features.to(inputs_embeds.device)
 
         # Forward through the model
         outputs = self.model(
